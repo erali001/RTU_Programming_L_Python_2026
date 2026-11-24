@@ -1,16 +1,55 @@
-"""Reading CSV files into flight records and error messages."""
+"""CSV file loading and duplicate detection."""
+
+import csv
+import os
+
+from validator import validate_row, to_record
 
 
 def parse_files(paths: list[str], airports: set[str]) -> tuple[list[dict], list[str]]:
-    """Process the CSV files in the order given.
+    records = []
+    errors = []
+    seen = set()
 
-    Return (records, errors):
-      records - valid flight records, in input order
-      errors  - one message per invalid row, in input order, formatted as
-                "<file name>:<line number>: <ERROR_CODE> | <free text>"
-                (base file name only, no timestamp or level, no newline)
+    for path in paths:
+        filename = os.path.basename(path)
 
-    Also performs the DUPLICATE_FLIGHT check across all the files.
-    Does not write any files and does not log anything itself.
-    """
-    raise NotImplementedError
+        with open(path, "r", encoding="utf-8-sig", newline="") as file:
+            reader = csv.reader(file)
+
+            # Skip the header.
+            next(reader, None)
+
+            for fields in reader:
+                line_number = reader.line_num
+
+                if not fields:
+                    continue
+
+                if fields[0].strip().startswith("#"):
+                    continue
+
+                error_code = validate_row(fields, airports)
+
+                if error_code is not None:
+                    errors.append(
+                        f"{filename}:{line_number}: {error_code} | Invalid row"
+                    )
+                    continue
+
+                record = to_record(fields)
+                duplicate_key = (
+                    record["flight_id"],
+                    record["departure_datetime"],
+                )
+
+                if duplicate_key in seen:
+                    errors.append(
+                        f"{filename}:{line_number}: DUPLICATE_FLIGHT | Duplicate flight"
+                    )
+                    continue
+
+                seen.add(duplicate_key)
+                records.append(record)
+
+    return records, errors
